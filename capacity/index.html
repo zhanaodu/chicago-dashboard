@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+ <meta name="referrer" content="no-referrer">
+ <meta name="color-scheme" content="dark">
+ <title>芝加哥售后仓 · 产能与交付</title>
+ <style>
+ *{box-sizing:border-box}body{margin:0;background:#101215;color:#edf2f5;font:15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+ main{height:100vh;height:100dvh;display:grid;place-content:center;padding:26px}
+ section{max-width:460px;padding:30px;border:1px solid #353a41;background:#191c20;border-radius:18px}
+ b{font-size:11px;color:#b9eb77;letter-spacing:.15em}h1{font-size:24px;margin:13px 0 10px}p{color:#adb6c3;line-height:1.7;margin:0}
+ button{border:1px solid #5d7047;background:#293424;color:#c5ed8c;cursor:pointer;padding:9px 14px;border-radius:8px;margin-top:15px}
+ [hidden]{display:none!important}
+ </style>
+</head>
+<body>
+ <main id="start"><section><b>CHICAGO　/　售后仓运营</b><h1>芝加哥售后仓</h1><p id="msg" role="status">正在载入团队看板…</p><button id="retry" hidden>重新加载</button><noscript>此看板需要 JavaScript。</noscript></section></main>
+ <script>
+ 'use strict';
+ const msg=document.querySelector('#msg'),retry=document.querySelector('#retry');
+ const code=new URLSearchParams(location.hash.slice(1)).get('k')||'';
+ const valid=/^[a-zA-Z0-9_-]{43}$/.test(code);
+ const digest=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',x));
+ const equal=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+ let key,engine,checking=false;
+ const get=async(name,tag)=>{
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),24000);
+  try{
+   const r=await fetch('./'+name+'.bin?v='+tag,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:ctl.signal});
+   if(!r.ok)throw Error('network');
+   return new Uint8Array(await r.arrayBuffer());
+  }finally{clearTimeout(timer)}
+ };
+ async function openPart(packet,type){
+  let decrypted;
+  try{
+   decrypted=await crypto.subtle.decrypt({name:'AES-GCM',iv:packet.slice(0,12),additionalData:new TextEncoder().encode('chi-capacity/v1/'+type)},key,packet.slice(12));
+  }catch{throw Error('access')}
+  return new Uint8Array(await new Response(new Blob([decrypted]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+ }
+ async function check(manual=false){
+  if(checking||!key)return;
+  checking=true;
+
+  try{
+   const tag=manual?Date.now():Math.floor(Date.now()/120000);
+   const packet=await get('snapshot',tag);
+
+   const data=await openPart(packet,'snapshot');
+   if(!engine||!equal(await digest(engine),data.subarray(0,32))){
+    engine=await openPart(await get('engine',tag),'engine');
+   }
+   if(!equal(await digest(engine),data.subarray(0,32)))throw Error('updating');
+   const boundary=new DataView(engine.buffer).getUint32(0)+4;
+   const full=await new Blob([engine.subarray(4,boundary),data.subarray(64),engine.subarray(boundary)]).arrayBuffer();
+   if(!equal(await digest(full),data.subarray(32,64)))throw Error('updating');
+   const markup=new TextDecoder().decode(full);
+   window.chiLoadedRevision=packet.slice(0,12).join('.');
+   key=null;
+   document.open();document.write(markup);document.close();
+  }catch(e){
+   {
+    msg.textContent=e.message==='access'?'分享链接不完整或已失效，请向分享人获取最新完整链接。':'数据暂时无法载入，请检查网络或稍后重试。';
+    retry.hidden=false;
+   }
+  }finally{checking=false}
+ }
+ async function init(){
+  if(!valid){msg.textContent='此看板仅凭完整分享链接打开。请向分享人获取包含 #k= 后全部字符的链接。';return}
+  if(!window.isSecureContext||!crypto.subtle||!window.DecompressionStream){msg.textContent='请在新版 Safari、Chrome 或 Edge 中通过 HTTPS 打开完整链接。';return}
+  const bytes=Uint8Array.from(atob(code.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+  key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+  await check();
+ }
+ retry.onclick=()=>check(true);init();
+ </script>
+</body></html>
